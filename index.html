@@ -848,11 +848,43 @@
         // PASTE LINK HASIL DEPLOY (WEB APP URL) GOOGLE APPS SCRIPT DI BAWAH INI:
         // Contoh: 'https://script.google.com/macros/s/AKfycbx.../exec'
         // Agar semua pengunjung dari HP/perangkat mana saja otomatis masuk ke 1 Spreadsheet yang sama.
-        const DEFAULT_GS_URL = 'https://script.google.com/macros/s/AKfycbytqIKDnWMPL59JvFe72QfQOhTmyowuc21uxEtLc7m-TjPz5e8o9yuPqAyuZLgqrJ8p/exec';
+        const DEFAULT_GS_URL = 'https://script.google.com/macros/s/AKfycbwg5F6-iKvMlJgl6JO7HUB6BFokuVYPPXcGVoz3UhFjoqmdpnR4d0EvpMZj79bojos/exec';
         const ADMIN_PASS_KEY = 'mutasi_smpn104_admin_pass';
+        const ADMIN_SESSION_KEY = 'mutasi_smpn104_admin_token';
 
         function getAdminPassword() {
             return localStorage.getItem(ADMIN_PASS_KEY) || 'smpn104admin';
+        }
+
+        function getAdminToken() {
+            return sessionStorage.getItem(ADMIN_SESSION_KEY) || '';
+        }
+
+        async function syncConfigFromSpreadsheet() {
+            const cfg = getConfig();
+            if (!cfg.gsUrl) return;
+            try {
+                const res = await fetch(cfg.gsUrl + '?action=getConfig');
+                const json = await res.json();
+                if (json && json.status === 'ok' && json.config) {
+                    const merged = { ...cfg, ...json.config };
+                    localStorage.setItem(CONFIG_KEY, JSON.stringify(merged));
+                    applyConfigToUI();
+                }
+            } catch (err) {
+                console.warn('Sinkronisasi pengaturan dari Spreadsheet gagal:', err);
+            }
+        }
+
+        async function postAdminAction(payload) {
+            const cfg = getConfig();
+            if (!cfg.gsUrl) return null;
+            const res = await fetch(cfg.gsUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+            return await res.json();
         }
 
         function getConfig() {
@@ -941,12 +973,158 @@
             cfg.pendaftaranAktif = cfg.pendaftaranAktif === false ? true : false;
             localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
             applyConfigToUI();
+            if (cfg.gsUrl && getAdminToken()) {
+                postAdminAction({
+                    action: 'saveConfig',
+                    token: getAdminToken(),
+                    config: { pendaftaranAktif: cfg.pendaftaranAktif }
+                }).catch(() => {});
+            }
             tampilModal(
                 'Status Diperbarui',
                 cfg.pendaftaranAktif
                     ? 'Menu pendaftaran sekarang <strong>DIBUKA (Aktif)</strong>. Calon murid dapat mengisi formulir.'
                     : 'Menu pendaftaran sekarang <strong>DITUTUP (Tidak Aktif)</strong>. Pengunjung akan melihat keterangan pendaftaran ditutup.'
             );
+        }
+
+        async function loginAdmin(e) {
+            e.preventDefault();
+            const user = document.getElementById('admin-user').value.trim();
+            const pass = document.getElementById('admin-pass').value;
+            const cfg = getConfig();
+
+            if (cfg.gsUrl) {
+                try {
+                    const result = await postAdminAction({
+                        action: 'login',
+                        user,
+                        pass,
+                        token: getAdminToken()
+                    });
+                    if (result.status === 'success') {
+                        sessionStorage.setItem(ADMIN_SESSION_KEY, result.token);
+                        document.getElementById('admin-login-box').classList.add('hidden');
+                        document.getElementById('admin-dashboard').classList.remove('hidden');
+                        await syncConfigFromSpreadsheet();
+                        return;
+                    } else {
+                        tampilModal(
+                            result.status === 'locked' ? 'Akses Terkunci' : 'Login Gagal',
+                            result.message || 'Username atau password salah.'
+                        );
+                        return;
+                    }
+                } catch (err) {
+                    console.warn('Fallback login lokal:', err);
+                }
+            }
+
+            if (user === 'admin' && pass === getAdminPassword()) {
+                document.getElementById('admin-login-box').classList.add('hidden');
+                document.getElementById('admin-dashboard').classList.remove('hidden');
+                applyConfigToUI();
+            } else {
+                tampilModal('Login Gagal', 'Username atau password salah. Silakan coba lagi.');
+            }
+        }
+
+        async function ubahPasswordAdmin(e) {
+            e.preventDefault();
+            const passLama = document.getElementById('cfg-pass-lama').value;
+            const passBaru = document.getElementById('cfg-pass-baru').value;
+            const passKonfirmasi = document.getElementById('cfg-pass-konfirmasi').value;
+
+            if (passBaru !== passKonfirmasi) {
+                tampilModal('Gagal', 'Password baru dan konfirmasi password tidak cocok.');
+                return;
+            }
+
+            const cfg = getConfig();
+            if (cfg.gsUrl && getAdminToken()) {
+                try {
+                    const result = await postAdminAction({
+                        action: 'changePassword',
+                        token: getAdminToken(),
+                        oldPass: passLama,
+                        newPass: passBaru
+                    });
+                    if (result.status !== 'success') {
+                        tampilModal('Gagal', result.message || 'Gagal memperbarui password di Spreadsheet.');
+                        return;
+                    }
+                } catch (err) {
+                    tampilModal('Gagal', 'Tidak dapat terhubung ke Spreadsheet.');
+                    return;
+                }
+            } else if (passLama !== getAdminPassword()) {
+                tampilModal('Gagal', 'Password lama yang Anda masukkan salah.');
+                return;
+            }
+
+            localStorage.setItem(ADMIN_PASS_KEY, passBaru);
+            document.getElementById('cfg-pass-lama').value = '';
+            document.getElementById('cfg-pass-baru').value = '';
+            document.getElementById('cfg-pass-konfirmasi').value = '';
+            tampilModal('Berhasil', 'Password admin berhasil diperbarui. Gunakan password baru untuk login berikutnya.');
+        }
+
+        async function logoutAdmin() {
+            const cfg = getConfig();
+            const token = getAdminToken();
+            if (cfg.gsUrl && token) {
+                postAdminAction({ action: 'logout', token }).catch(() => {});
+            }
+            sessionStorage.removeItem(ADMIN_SESSION_KEY);
+            document.getElementById('admin-login-box').classList.remove('hidden');
+            document.getElementById('admin-dashboard').classList.add('hidden');
+            document.getElementById('admin-pass').value = '';
+        }
+
+        function handlePdfUpload(e) {
+            const file = e.target.files[0];
+            if (file) {
+                document.getElementById('cfg-pdf-info').textContent = 'File dipilih: ' + file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
+            }
+        }
+
+        async function simpanPengaturanSE(e) {
+            e.preventDefault();
+            const cfg = getConfig();
+            const fileInput = document.getElementById('cfg-pdf-file');
+            cfg.nomorSE = document.getElementById('cfg-nomor-se').value.trim();
+            cfg.semester = document.getElementById('cfg-semester').value.trim();
+            cfg.tglDaftar = document.getElementById('cfg-tgl-daftar').value.trim();
+            cfg.tglBatas = document.getElementById('cfg-tgl-batas').value.trim();
+            if (fileInput.files.length > 0) {
+                cfg.pdfName = fileInput.files[0].name;
+            }
+            localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
+            applyConfigToUI();
+
+            if (cfg.gsUrl && getAdminToken()) {
+                try {
+                    const result = await postAdminAction({
+                        action: 'saveConfig',
+                        token: getAdminToken(),
+                        config: {
+                            nomorSE: cfg.nomorSE,
+                            semester: cfg.semester,
+                            tglDaftar: cfg.tglDaftar,
+                            tglBatas: cfg.tglBatas,
+                            pendaftaranAktif: cfg.pendaftaranAktif !== false
+                        }
+                    });
+                    if (result.status !== 'success') {
+                        tampilModal('Peringatan', result.message || 'Gagal menyimpan ke Spreadsheet.');
+                        return;
+                    }
+                } catch (err) {
+                    console.warn('Gagal simpan ke Spreadsheet:', err);
+                }
+            }
+
+            tampilModal('Pengaturan Disimpan', 'Informasi Surat Edaran berhasil diperbarui di Spreadsheet dan seluruh halaman aplikasi.');
         }
 
         function loginAdmin(e) {
@@ -1125,6 +1303,7 @@
             hitungNilaiAkhir();
             renderRiwayat();
             applyConfigToUI();
+            syncConfigFromSpreadsheet();
             const list = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
             if (list.length > 0) isiSPTJM(list[0]);
         };
