@@ -845,7 +845,10 @@
         // Penyimpanan Pendaftaran (LocalStorage) & Koneksi Google Spreadsheet
         const STORAGE_KEY = 'mutasi_smpn104_2027';
         const CONFIG_KEY = 'mutasi_smpn104_config';
-        const DEFAULT_GS_URL = ''; // Bisa diisi URL Web App Code.gs langsung di sini
+        // PASTE LINK HASIL DEPLOY (WEB APP URL) GOOGLE APPS SCRIPT DI BAWAH INI:
+        // Contoh: 'https://script.google.com/macros/s/AKfycbx.../exec'
+        // Agar semua pengunjung dari HP/perangkat mana saja otomatis masuk ke 1 Spreadsheet yang sama.
+        const DEFAULT_GS_URL = 'https://script.google.com/macros/s/AKfycbytqIKDnWMPL59JvFe72QfQOhTmyowuc21uxEtLc7m-TjPz5e8o9yuPqAyuZLgqrJ8p/exec';
         const ADMIN_PASS_KEY = 'mutasi_smpn104_admin_pass';
 
         function getAdminPassword() {
@@ -864,7 +867,12 @@
             };
             try {
                 const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
-                return { ...defaults, ...saved };
+                const merged = { ...defaults, ...saved };
+                // Jika DEFAULT_GS_URL sudah diisi di index.html, gunakan sebagai pusat satu data
+                if (DEFAULT_GS_URL && !merged.gsUrl) {
+                    merged.gsUrl = DEFAULT_GS_URL;
+                }
+                return merged;
             } catch (err) {
                 return defaults;
             }
